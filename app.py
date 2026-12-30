@@ -498,6 +498,8 @@ elif page == "Maç Analizi":
 
 
 elif page == "Veri Kayıtları":
+    ,"Başarı Testi"
+    
 
     st.subheader("Kayıtlı maçlar")
 
