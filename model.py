@@ -152,7 +152,7 @@ def match_probabilities_old(df, home_team, away_team):
 
 def match_probabilities_new(df, home_team, away_team):
     return _match_probabilities(
-        df, home_team, away_team, k=NEW_MODEL_K
+        df, home_team, away_team, k=20
     )
 
 
