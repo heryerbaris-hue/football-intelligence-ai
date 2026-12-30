@@ -1,42 +1,43 @@
-                    )
-                    detail_cols[1].metric(
-                        "Deplasman beklenen gol (λ)",
-                        f'{result["lambda_away"]:.2f}'
-                    )
+import sqlite3
+import json
+import time
+import urllib.request
+import urllib.error
+from pathlib import Path
 
-                    home_sample = ld[ld["home_team"] == home]
-                    away_sample = ld[ld["away_team"] == away]
-                    st.write(
-                        f"**Veri örneklemi:** {home} için "
-                        f"{len(home_sample)} iç saha maçı; {away} için "
-                        f"{len(away_sample)} deplasman maçı."
-                    )
-
-                    if len(home_sample) < 5 or len(away_sample) < 5:
-                        st.warning(
-                            "Takımlardan en az biri için 5'ten az maç verisi "
-                            "var. Bu nedenle olasılıklar çok oynak olabilir."
-                        )
-
-                    st.caption(
-                        "Bu model geçmiş gol ortalamalarına dayanır. "
-                        "Kesin sonuç veya garanti tahmin değildir."
-                    )
-
-                except Exception as error:
-                    st.error(f"Analiz yapılamadı: {error}")
+import pandas as pd
+import streamlit as st
+from model import match_probabilities
 
 
-elif page == "Veri Kayıtları":
+DB = Path("football_ai.sqlite3")
 
-    st.subheader("Kayıtlı maçlar")
+LIGLER = {
+    "PL": "Premier League",
+    "BL1": "Bundesliga",
+    "PD": "La Liga",
+    "SA": "Serie A",
+    "FL1": "Ligue 1",
+    "PPL": "Primeira Liga",
+    "CL": "UEFA Champions League",
+}
 
-    if data.empty:
-        st.info("Henüz kayıt yok.")
 
-    else:
-        st.dataframe(
-            data,
-            use_container_width=True,
-            hide_index=True
-        )
+st.set_page_config(
+    page_title="FOOTBALL INTELLIGENCE AI",
+    page_icon="⚽",
+    layout="wide"
+)
+
+
+def connect():
+    return sqlite3.connect(DB)
+
+
+def init_db():
+    with connect() as con:
+        con.execute("""
+            CREATE TABLE IF NOT EXISTS matches (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                date TEXT NOT NULL,
+                league TEXT NOT NULL,
