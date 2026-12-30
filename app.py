@@ -495,9 +495,7 @@ elif page == "Maç Analizi":
 
                 except Exception as error:
                     st.error(f"Analiz yapılamadı: {error}")
-
-
-elif page == "Veri Kayıtları":
+                    elif page == "Veri Kayıtları":
     "Başarı Testi",
     
 
@@ -514,3 +512,6 @@ elif page == "Veri Kayıtları":
             elif page == "Başarı Testi":
     exec(open("basari_testi.py", encoding="utf-8").read())
         )
+
+
+
