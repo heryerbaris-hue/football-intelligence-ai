@@ -2,7 +2,6 @@
 import sqlite3
 import json
 import time
-import io
 import urllib.request
 import urllib.error
 from pathlib import Path
@@ -10,6 +9,7 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 from model import match_probabilities
+
 
 DB = Path("football_ai.sqlite3")
 
@@ -22,6 +22,7 @@ LIGLER = {
     "PPL": "Primeira Liga",
     "CL": "UEFA Champions League",
 }
+
 
 st.set_page_config(
     page_title="FOOTBALL INTELLIGENCE AI",
@@ -71,19 +72,27 @@ def init_db():
 def load_data():
     with connect() as con:
         csv_data = pd.read_sql_query(
-            "SELECT date, league, home_team, away_team, "
-            "home_goals, away_goals, home_corners, away_corners, source "
-            "FROM matches",
+            """
+            SELECT date, league, home_team, away_team,
+                   home_goals, away_goals, home_corners,
+                   away_corners, source
+            FROM matches
+            """,
             con
         )
+
         api_data = pd.read_sql_query(
-            "SELECT date, league, home_team, away_team, "
-            "home_goals, away_goals, home_corners, away_corners, source "
-            "FROM api_matches",
+            """
+            SELECT date, league, home_team, away_team,
+                   home_goals, away_goals, home_corners,
+                   away_corners, source
+            FROM api_matches
+            """,
             con
         )
 
     data = pd.concat([csv_data, api_data], ignore_index=True)
+
     if not data.empty:
         data = data.sort_values("date", ascending=False)
 
@@ -116,11 +125,15 @@ def update_api_data():
     token = get_api_token()
 
     if not token:
-        st.error("API anahtarı bulunamadı. Streamlit Secrets ayarını kontrol edin.")
+        st.error(
+            "API anahtarı bulunamadı. "
+            "Streamlit Secrets ayarını kontrol edin."
+        )
         return
 
     total = 0
-    errors = []
+    counts = {}
+    errors = {}
 
     progress = st.progress(0)
     status_text = st.empty()
@@ -130,11 +143,15 @@ def update_api_data():
 
         try:
             result = fetch_competition(code, token)
-            matches = result.get("matches", [])
+            matches = result.get("matches", []) or []
+
+            counts[league_name] = len(matches)
 
             with connect() as con:
                 for match in matches:
-                    score = match.get("score", {}).get("fullTime", {})
+                    score = (
+                        (match.get("score") or {}).get("fullTime") or {}
+                    )
 
                     con.execute("""
                         INSERT INTO api_matches (
@@ -142,6 +159,7 @@ def update_api_data():
                             home_goals, away_goals, source, status
                         )
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+
                         ON CONFLICT(api_id) DO UPDATE SET
                             date=excluded.date,
                             league=excluded.league,
@@ -165,27 +183,42 @@ def update_api_data():
             total += len(matches)
 
         except urllib.error.HTTPError as error:
-            errors.append(f"{league_name}: HTTP {error.code}")
+            errors[league_name] = f"HTTP {error.code}"
+
         except Exception as error:
-            errors.append(f"{league_name}: {error}")
+            errors[league_name] = str(error)
 
         progress.progress((index + 1) / len(LIGLER))
 
-        # Ücretsiz API istek sınırını gözet.
         if index < len(LIGLER) - 1:
             time.sleep(7)
 
     status_text.empty()
     progress.empty()
 
-    if errors:
-        for error in errors:
-            st.warning(error)
+    st.subheader("Liglere göre veri güncelleme raporu")
 
-    if total:
-        st.success(f"API güncellemesi tamamlandı. {total} maç işlendi.")
-    elif not errors:
-        st.info("API'den yeni maç bulunamadı.")
+    report = []
+
+    for league_name in LIGLER.values():
+        if league_name in errors:
+            report.append({
+                "Lig": league_name,
+                "Durum": "Hata: " + errors[league_name]
+            })
+        else:
+            report.append({
+                "Lig": league_name,
+                "Durum": f"{counts.get(league_name, 0)} maç"
+            })
+
+    st.dataframe(
+        pd.DataFrame(report),
+        use_container_width=True,
+        hide_index=True
+    )
+
+    st.success(f"API'den toplam {total} maç döndü.")
 
 
 init_db()
@@ -193,8 +226,10 @@ init_db()
 st.title("⚽ FOOTBALL INTELLIGENCE AI")
 st.caption("Futbol istatistikleri • Olasılık modelleri • Maç analizleri")
 
+
 with st.sidebar:
     st.header("Kontrol paneli")
+
     page = st.radio(
         "Bölüm",
         [
@@ -209,12 +244,16 @@ with st.sidebar:
     st.divider()
     st.caption("Data provided by football-data.org")
 
+
 data = load_data()
 
+
 if page == "Genel Bakış":
+
     c1, c2, c3 = st.columns(3)
 
     c1.metric("Kayıtlı maç", len(data))
+
     c2.metric(
         "Lig sayısı",
         data["league"].nunique() if not data.empty else 0
@@ -222,7 +261,7 @@ if page == "Genel Bakış":
 
     api_count = (
         len(data[data["source"] == "football-data.org"])
-        if not data.empty and "source" in data.columns
+        if not data.empty
         else 0
     )
 
@@ -233,15 +272,21 @@ if page == "Genel Bakış":
 
     if not data.empty:
         st.subheader("Son maç kayıtları")
+
         st.dataframe(
             data.head(20),
             use_container_width=True,
             hide_index=True
         )
     else:
-        st.info("Henüz maç verisi yok. Veri Güncelle bölümünü kullanın.")
+        st.info(
+            "Henüz maç verisi yok. "
+            "Veri Güncelle bölümünü kullanın."
+        )
+
 
 elif page == "Veri Güncelle":
+
     st.subheader("Otomatik futbol verisi")
 
     st.write(
@@ -251,13 +296,15 @@ elif page == "Veri Güncelle":
 
     if st.button("⚽ Maç verilerini güncelle", type="primary"):
         update_api_data()
-        st.rerun()
 
     st.caption(
-        "Ücretsiz API istek sınırına uygun şekilde istekler sırayla gönderilir."
+        "Ücretsiz API istek sınırına uygun şekilde "
+        "istekler sırayla gönderilir."
     )
 
+
 elif page == "Veri Yükle":
+
     st.subheader("Geçmiş maç verisi içe aktar")
 
     st.write(
@@ -265,9 +312,13 @@ elif page == "Veri Yükle":
         "home_goals, away_goals. Korner sütunları isteğe bağlıdır."
     )
 
-    uploaded = st.file_uploader("CSV dosyası seç", type=["csv"])
+    uploaded = st.file_uploader(
+        "CSV dosyası seç",
+        type=["csv"]
+    )
 
     if uploaded:
+
         try:
             df = pd.read_csv(uploaded)
 
@@ -279,10 +330,14 @@ elif page == "Veri Yükle":
             missing = required - set(df.columns)
 
             if missing:
-                st.error("Eksik sütunlar: " + ", ".join(sorted(missing)))
+                st.error(
+                    "Eksik sütunlar: " + ", ".join(sorted(missing))
+                )
+
             else:
                 df["date"] = pd.to_datetime(
-                    df["date"], errors="coerce"
+                    df["date"],
+                    errors="coerce"
                 ).dt.strftime("%Y-%m-%d")
 
                 df = df.dropna(
@@ -334,7 +389,9 @@ elif page == "Veri Yükle":
         mime="text/csv"
     )
 
+
 elif page == "Maç Analizi":
+
     st.subheader("Maç olasılığı hesapla")
 
     completed = (
@@ -344,7 +401,10 @@ elif page == "Maç Analizi":
     )
 
     if completed.empty:
-        st.warning("Önce tamamlanmış maç verisi yüklemelisiniz.")
+        st.warning(
+            "Önce tamamlanmış maç verisi yüklemelisiniz."
+        )
+
     else:
         league = st.selectbox(
             "Lig",
@@ -360,37 +420,49 @@ elif page == "Maç Analizi":
 
         if len(teams) < 2:
             st.warning("Bu ligde analiz için yeterli takım yok.")
+
         else:
             home = st.selectbox("Ev sahibi", teams)
+
             away = st.selectbox(
                 "Deplasman",
                 [team for team in teams if team != home]
             )
 
             if st.button("Olasılıkları hesapla", type="primary"):
+
                 try:
                     result = match_probabilities(ld, home, away)
 
                     st.write(
-                        "Geçmiş gol verilerinden hesaplanan yaklaşık olasılıklar:"
+                        "Geçmiş gol verilerinden hesaplanan "
+                        "yaklaşık olasılıklar:"
                     )
 
                     cols = st.columns(3)
+
                     cols[0].metric(
                         "Ev sahibi kazanır",
                         f'{result["home_win"]:.1%}'
                     )
+
                     cols[1].metric(
                         "Beraberlik",
                         f'{result["draw"]:.1%}'
                     )
+
                     cols[2].metric(
                         "Deplasman kazanır",
                         f'{result["away_win"]:.1%}'
                     )
 
-                    st.write(f'2,5 Üst: **{result["over_25"]:.1%}**')
-                    st.write(f'Karşılıklı gol: **{result["btts"]:.1%}**')
+                    st.write(
+                        f'2,5 Üst: **{result["over_25"]:.1%}**'
+                    )
+
+                    st.write(
+                        f'Karşılıklı gol: **{result["btts"]:.1%}**'
+                    )
 
                     st.caption(
                         "Bu model geçmiş gol ortalamalarına dayanır. "
@@ -400,15 +472,19 @@ elif page == "Maç Analizi":
                 except Exception as error:
                     st.error(f"Analiz yapılamadı: {error}")
 
+
 elif page == "Veri Kayıtları":
+
     st.subheader("Kayıtlı maçlar")
 
     if data.empty:
         st.info("Henüz kayıt yok.")
+
     else:
         st.dataframe(
             data,
             use_container_width=True,
             hide_index=True
         )
+
 
