@@ -509,4 +509,6 @@ elif page == "Veri Kayıtları":
             data,
             use_container_width=True,
             hide_index=True
+            elif page == "Başarı Testi":
+    exec(open("basari_testi.py", encoding="utf-8").read())
         )
