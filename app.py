@@ -1,3 +1,4 @@
+
 import sqlite3
 import json
 import time
@@ -5,12 +6,15 @@ import urllib.request
 import urllib.error
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import streamlit as st
+
 from model import match_probabilities
 
 
 DB = Path("football_ai.sqlite3")
+MIN_MAC = 5
 
 LIGLER = {
     "PL": "Premier League",
@@ -70,27 +74,24 @@ def init_db():
 
 def load_data():
     with connect() as con:
-        csv_data = pd.read_sql_query(
-            """
+        csv_data = pd.read_sql_query("""
             SELECT date, league, home_team, away_team,
                    home_goals, away_goals, home_corners,
                    away_corners, source
             FROM matches
-            """,
-            con
-        )
+        """, con)
 
-        api_data = pd.read_sql_query(
-            """
+        api_data = pd.read_sql_query("""
             SELECT date, league, home_team, away_team,
                    home_goals, away_goals, home_corners,
                    away_corners, source
             FROM api_matches
-            """,
-            con
-        )
+        """, con)
 
-    data = pd.concat([csv_data, api_data], ignore_index=True)
+    data = pd.concat(
+        [csv_data, api_data],
+        ignore_index=True
+    )
 
     if not data.empty:
         data = data.sort_values("date", ascending=False)
@@ -138,7 +139,9 @@ def update_api_data():
     status_text = st.empty()
 
     for index, (code, league_name) in enumerate(LIGLER.items()):
-        status_text.write(f"{league_name} verileri alınıyor...")
+        status_text.write(
+            f"{league_name} verileri alınıyor..."
+        )
 
         try:
             result = fetch_competition(code, token)
@@ -220,10 +223,109 @@ def update_api_data():
     st.success(f"API'den toplam {total} maç döndü.")
 
 
+def skorla(olasilik, sonuc):
+    p = np.array(olasilik, dtype=float)
+    p = p / p.sum()
+
+    gercek = np.zeros(3)
+    gercek[sonuc] = 1
+
+    brier = ((p - gercek) ** 2).sum()
+    log_loss = -np.log(max(p[sonuc], 1e-12))
+
+    return float(brier), float(log_loss)
+
+
+def basari_testi(lig_verisi):
+    model_sonuclari = []
+    referans_sonuclari = []
+
+    for mac in lig_verisi.itertuples():
+
+        gecmis = lig_verisi[
+            lig_verisi["date"] < mac.date
+        ]
+
+        if gecmis.empty:
+            continue
+
+        ev_maclari = (
+            gecmis["home_team"] == mac.home_team
+        ).sum()
+
+        deplasman_maclari = (
+            gecmis["away_team"] == mac.away_team
+        ).sum()
+
+        if ev_maclari < MIN_MAC or deplasman_maclari < MIN_MAC:
+            continue
+
+        fark = mac.home_goals - mac.away_goals
+
+        sonuc = (
+            0 if fark > 0
+            else 1 if fark == 0
+            else 2
+        )
+
+        try:
+            r = match_probabilities(
+                gecmis,
+                mac.home_team,
+                mac.away_team
+            )
+
+            model_sonuclari.append(
+                skorla(
+                    [
+                        r["home_win"],
+                        r["draw"],
+                        r["away_win"]
+                    ],
+                    sonuc
+                )
+            )
+
+            farklar = (
+                gecmis["home_goals"] - gecmis["away_goals"]
+            )
+
+            oranlar = [
+                (farklar > 0).sum() + 1,
+                (farklar == 0).sum() + 1,
+                (farklar < 0).sum() + 1
+            ]
+
+            referans_sonuclari.append(
+                skorla(oranlar, sonuc)
+            )
+
+        except Exception:
+            continue
+
+    return model_sonuclari, referans_sonuclari
+
+
+def basari_satiri(ad, model, referans):
+    m_brier, m_log = np.mean(model, axis=0)
+    r_brier, r_log = np.mean(referans, axis=0)
+
+    return {
+        "Lig": ad,
+        "Test edilen maç": len(model),
+        "Brier (model)": round(float(m_brier), 3),
+        "Brier (referans)": round(float(r_brier), 3),
+        "Log kaybı (model)": round(float(m_log), 3),
+        "Log kaybı (referans)": round(float(r_log), 3)
+    }
+
+
 init_db()
 
 st.title("⚽ FOOTBALL INTELLIGENCE AI")
-st.caption("Futbol istatistikleri • Olasılık modelleri • Maç analizleri")
+st.caption(
+    "Futbol istatistikleri • Olasılık modelleri • Maç analizleri"
+)
 
 
 with st.sidebar:
@@ -236,7 +338,8 @@ with st.sidebar:
             "Veri Güncelle",
             "Veri Yükle",
             "Maç Analizi",
-            "Veri Kayıtları"
+            "Veri Kayıtları",
+            "Başarı Testi"
         ]
     )
 
@@ -246,6 +349,8 @@ with st.sidebar:
 
 data = load_data()
 
+
+# GENEL BAKIŞ
 
 if page == "Genel Bakış":
 
@@ -284,6 +389,8 @@ if page == "Genel Bakış":
         )
 
 
+# VERİ GÜNCELLE
+
 elif page == "Veri Güncelle":
 
     st.subheader("Otomatik futbol verisi")
@@ -293,7 +400,10 @@ elif page == "Veri Güncelle":
         "fikstür ve sonuç verilerini alabilirsiniz."
     )
 
-    if st.button("⚽ Maç verilerini güncelle", type="primary"):
+    if st.button(
+        "⚽ Maç verilerini güncelle",
+        type="primary"
+    ):
         update_api_data()
 
     st.caption(
@@ -301,6 +411,8 @@ elif page == "Veri Güncelle":
         "istekler sırayla gönderilir."
     )
 
+
+# VERİ YÜKLE
 
 elif page == "Veri Yükle":
 
@@ -330,7 +442,8 @@ elif page == "Veri Yükle":
 
             if missing:
                 st.error(
-                    "Eksik sütunlar: " + ", ".join(sorted(missing))
+                    "Eksik sütunlar: "
+                    + ", ".join(sorted(missing))
                 )
 
             else:
@@ -389,6 +502,8 @@ elif page == "Veri Yükle":
     )
 
 
+# MAÇ ANALİZİ
+
 elif page == "Maç Analizi":
 
     st.subheader("Maç olasılığı hesapla")
@@ -418,7 +533,9 @@ elif page == "Maç Analizi":
         )
 
         if len(teams) < 2:
-            st.warning("Bu ligde analiz için yeterli takım yok.")
+            st.warning(
+                "Bu ligde analiz için yeterli takım yok."
+            )
 
         else:
             home = st.selectbox("Ev sahibi", teams)
@@ -428,10 +545,17 @@ elif page == "Maç Analizi":
                 [team for team in teams if team != home]
             )
 
-            if st.button("Olasılıkları hesapla", type="primary"):
+            if st.button(
+                "Olasılıkları hesapla",
+                type="primary"
+            ):
 
                 try:
-                    result = match_probabilities(ld, home, away)
+                    result = match_probabilities(
+                        ld,
+                        home,
+                        away
+                    )
 
                     st.write(
                         "Geçmiş gol verilerinden hesaplanan "
@@ -463,29 +587,43 @@ elif page == "Maç Analizi":
                         f'Karşılıklı gol: **{result["btts"]:.1%}**'
                     )
 
-                    st.subheader("Modelin kullandığı ek değerler")
+                    st.subheader(
+                        "Modelin kullandığı ek değerler"
+                    )
+
                     detail_cols = st.columns(2)
+
                     detail_cols[0].metric(
                         "Ev sahibi beklenen gol (λ)",
                         f'{result["lambda_home"]:.2f}'
                     )
+
                     detail_cols[1].metric(
                         "Deplasman beklenen gol (λ)",
                         f'{result["lambda_away"]:.2f}'
                     )
 
-                    home_sample = ld[ld["home_team"] == home]
-                    away_sample = ld[ld["away_team"] == away]
+                    home_sample = ld[
+                        ld["home_team"] == home
+                    ]
+
+                    away_sample = ld[
+                        ld["away_team"] == away
+                    ]
+
                     st.write(
                         f"**Veri örneklemi:** {home} için "
-                        f"{len(home_sample)} iç saha maçı; {away} için "
-                        f"{len(away_sample)} deplasman maçı."
+                        f"{len(home_sample)} iç saha maçı; "
+                        f"{away} için {len(away_sample)} deplasman maçı."
                     )
 
-                    if len(home_sample) < 5 or len(away_sample) < 5:
+                    if (
+                        len(home_sample) < 5
+                        or len(away_sample) < 5
+                    ):
                         st.warning(
-                            "Takımlardan en az biri için 5'ten az maç verisi "
-                            "var. Bu nedenle olasılıklar çok oynak olabilir."
+                            "Takımlardan en az biri için 5'ten az "
+                            "maç verisi var. Olasılıklar oynak olabilir."
                         )
 
                     st.caption(
@@ -494,10 +632,14 @@ elif page == "Maç Analizi":
                     )
 
                 except Exception as error:
-                    st.error(f"Analiz yapılamadı: {error}")
-                    elif page == "Veri Kayıtları":
-    "Başarı Testi",
-    
+                    st.error(
+                        f"Analiz yapılamadı: {error}"
+                    )
+
+
+# VERİ KAYITLARI
+
+elif page == "Veri Kayıtları":
 
     st.subheader("Kayıtlı maçlar")
 
@@ -509,9 +651,114 @@ elif page == "Maç Analizi":
             data,
             use_container_width=True,
             hide_index=True
-            elif page == "Başarı Testi":
-    exec(open("basari_testi.py", encoding="utf-8").read())
         )
 
 
+# BAŞARI TESTİ
 
+elif page == "Başarı Testi":
+
+    st.subheader("Model başarı testi")
+
+    st.write(
+        "Bu test, geçmiş maçlarda modelin tahminlerini "
+        "gerçek sonuçlarla karşılaştırır."
+    )
+
+    st.info(
+        "Düşük Brier ve Log kaybı değerleri daha iyidir. "
+        "Referans, takımları dikkate almayan basit lig tahminidir."
+    )
+
+    if st.button(
+        "Başarı testini çalıştır",
+        type="primary"
+    ):
+
+        completed = (
+            data.dropna(
+                subset=["home_goals", "away_goals"]
+            ).copy()
+            if not data.empty
+            else pd.DataFrame()
+        )
+
+        if completed.empty:
+            st.warning(
+                "Test için tamamlanmış maç verisi bulunamadı."
+            )
+
+        else:
+            completed["date"] = pd.to_datetime(
+                completed["date"],
+                errors="coerce"
+            ).dt.strftime("%Y-%m-%d")
+
+            completed = completed.dropna(
+                subset=["date"]
+            )
+
+            completed = completed.drop_duplicates(
+                subset=[
+                    "date", "league", "home_team", "away_team"
+                ],
+                keep="last"
+            )
+
+            rapor = []
+            tum_model = []
+            tum_referans = []
+
+            with st.spinner(
+                "Geçmiş maçlar test ediliyor..."
+            ):
+
+                for lig, lig_verisi in completed.groupby("league"):
+
+                    model_sonuclari, referans_sonuclari = (
+                        basari_testi(lig_verisi)
+                    )
+
+                    if model_sonuclari:
+                        rapor.append(
+                            basari_satiri(
+                                lig,
+                                model_sonuclari,
+                                referans_sonuclari
+                            )
+                        )
+
+                        tum_model.extend(model_sonuclari)
+                        tum_referans.extend(referans_sonuclari)
+
+            if rapor:
+
+                rapor.append(
+                    basari_satiri(
+                        "TOPLAM",
+                        tum_model,
+                        tum_referans
+                    )
+                )
+
+                st.success(
+                    "Başarı testi tamamlandı."
+                )
+
+                st.dataframe(
+                    pd.DataFrame(rapor),
+                    use_container_width=True,
+                    hide_index=True
+                )
+
+                st.caption(
+                    "Test yalnızca ilgili maç tarihinden önceki "
+                    "karşılaşmaları kullanır. Yeterli geçmiş verisi "
+                    "bulunmayan maçlar teste dahil edilmez."
+                )
+
+            else:
+                st.warning(
+                    "Yeterli geçmiş veri bulunamadı. "
+                    "Daha fazla tamamlanmış maç verisi yükleyin."
+                )
