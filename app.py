@@ -1,4 +1,4 @@
-)
+                    )
                     detail_cols[1].metric(
                         "Deplasman beklenen gol (λ)",
                         f'{result["lambda_away"]:.2f}'
@@ -40,5 +40,3 @@ elif page == "Veri Kayıtları":
             use_container_width=True,
             hide_index=True
         )
-
-
