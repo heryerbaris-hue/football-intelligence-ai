@@ -26,7 +26,7 @@ def match_probabilities(df, home_team, away_team):
 
     # Az maçlı takımların ortalamalarını lig ortalamasına yaklaştır
     # k büyüdükçe lig ortalamasının etkisi artar.
-    k = 5
+    k = 20
 
     home_scored = (
         (h["home_goals"].sum() + league_home_avg * k)
